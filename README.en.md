@@ -4,8 +4,8 @@
 
 A native Swift + AppKit floating monitor panel for the desktop — 288×350 — with no third-party dependencies, no network access, and every metric read locally (no root required).
 
-![expanded 288×350](预览.png)
-![collapsed 268×44](预览_小窗.png)
+![expanded 288×350](preview-expanded.png)
+![collapsed 268×44](preview-mini.png)
 
 macOS-native look: system fonts (PingFang for Chinese, SF with monospaced digits), semantic colors, 12pt rounded corners, real backdrop blur (`NSVisualEffectView` + `.behindWindow`) with a tunable tint on top for readability. Follows light/dark mode automatically.
 
