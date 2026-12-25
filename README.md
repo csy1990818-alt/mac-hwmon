@@ -1,9 +1,19 @@
 # 硬件监控（macOS 版）
 
+**简体中文** | [English](README.en.md)
+
 原生 Swift + AppKit 实现的桌面悬浮监控面板，288×350，无第三方依赖，不联网，数据全部本机读取。
 
 ![展开态 288×350](预览.png)
 ![收起态 268×44](预览_小窗.png)
+
+## 下载
+
+不想自己编译：到 [Releases](../../releases/latest) 下载 `hwmon-macos-arm64-v1.0.0.zip`，解压得到 `硬件监控.app`，拖进「应用程序」即可。
+
+- 需要 **Apple Silicon**（arm64）和 **macOS 13 及以上**
+- 没有开发者签名：第一次打开要**右键 → 打开**，或先执行 `xattr -dr com.apple.quarantine 硬件监控.app`
+- 也可以从源码构建，见文末「重新构建」
 
 界面走 macOS 原生风格：系统字体（中文苹方、数字等宽 SF）、语义色、圆角 12pt，底子是真实毛玻璃（`NSVisualEffectView` + `.behindWindow`，会模糊背后的桌面），上面压一层可调不透明度的底色保证可读性，跟随系统浅色/深色模式自动切换。
 
