@@ -1,0 +1,12 @@
+# 构建产物 / 本机生成
+hwmon-mac
+sensors.o
+icongen
+*.o
+*.app/
+AppIcon.iconset/
+AppIcon.icns
+.DS_Store
+
+# 本地工作稿，仓库里用 README.md
+说明.md
