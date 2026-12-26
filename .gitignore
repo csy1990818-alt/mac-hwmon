@@ -10,3 +10,6 @@ AppIcon.icns
 
 # 本地工作稿，仓库里用 README.md
 说明.md
+
+# ui-ops 工作目录（AUDIT/CHANGELOG/baseline）
+.ui-ops/

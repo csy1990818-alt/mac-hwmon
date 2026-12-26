@@ -283,29 +283,28 @@ final class PanelView: NSView {
 
     // ---------- 展开态 ----------
     private func drawFull() {
-        let lbl = font(11, .medium)
-        let lblC = NSColor.secondaryLabelColor
+        let cap = NSColor.labelColor.withAlphaComponent(0.78)     // 小标签
+        let sub = NSColor.labelColor.withAlphaComponent(0.60)     // 次要说明 / 单位
         let numC = NSColor.labelColor
         let accent = NSColor.controlAccentColor
-        let dimNum = NSColor.labelColor.withAlphaComponent(0.75)
 
-        // 标题
-        txt("硬件监控", PAD, 13, font(13, .semibold), numC, kern: 0.5)
+        // 标题行
+        txt("硬件监控", PAD, 12, font(12.5, .semibold), numC, kern: 0.4)
 
         // 天气：标题与 ⌃ 之间右对齐；太长先去掉城市，再不行只留温度
         if !weatherText.isEmpty {
-            let wf = font(11, .regular)
+            let wf = font(10.5, .regular)
             let parts = weatherText.split(separator: " ")
             var ws = weatherText
-            if measure(ws, wf) > 146, parts.count >= 3 { ws = parts.suffix(2).joined(separator: " ") }
-            if measure(ws, wf) > 146, let last = parts.last { ws = String(last) }
-            txtR(ws, W - PAD - 46, 15, wf, NSColor.secondaryLabelColor)
+            if measure(ws, wf) > 150, parts.count >= 3 { ws = parts.suffix(2).joined(separator: " ") }
+            if measure(ws, wf) > 150, let last = parts.last { ws = String(last) }
+            txtR(ws, W - PAD - 46, 14, wf, sub)
         }
 
-        // 收起按钮
-        chevron(W - PAD - 33, 20, up: true, NSColor.secondaryLabelColor)
+        // 收起 ⌃
+        chevron(W - PAD - 33, 20, up: true, NSColor.labelColor.withAlphaComponent(0.55))
 
-        // 关闭按钮
+        // 关闭 ×
         let cb = NSRect(x: W - PAD - 14, y: 13, width: 14, height: 14)
         let x1 = NSBezierPath()
         x1.move(to: NSPoint(x: cb.minX + 3.5, y: cb.minY + 3.5))
@@ -313,80 +312,83 @@ final class PanelView: NSView {
         x1.move(to: NSPoint(x: cb.maxX - 3.5, y: cb.minY + 3.5))
         x1.line(to: NSPoint(x: cb.minX + 3.5, y: cb.maxY - 3.5))
         x1.lineWidth = 1.3
-        NSColor.secondaryLabelColor.setStroke()
+        NSColor.labelColor.withAlphaComponent(0.55).setStroke()
         x1.stroke()
 
-        sep(40)
+        // ---- 主指标：GPU 占用 | 处理器温度（并列大数，无分隔线）----
+        txt("图形处理器", PAD, 46, font(10.5, .medium), cap)
+        txtR("处理器", W - PAD, 46, font(10.5, .medium), cap)
 
-        var y: CGFloat = 52
-        txt("图形处理器", PAD, y + 6, lbl, lblC)
-        txtR(s.gpuUtil >= 0 ? "\(s.gpuUtil)%" : "--", W - PAD, y - 4, mono(26, .semibold), numC)
-        y += 32
+        let hero = mono(38, .semibold)
+        let unit = font(15, .medium)
+        drawParts([(s.gpuUtil >= 0 ? "\(s.gpuUtil)" : "--", hero, numC), ("%", unit, sub)],
+                  x: PAD, y: 58)
+        drawParts([(String(format: "%.0f", s.cpuTemp), hero, tempColor()), ("°C", unit, sub)],
+                  rightX: W - PAD, y: 58)
 
-        spark(PAD, y, W - PAD * 2, 26, histGpu, accent)
-        y += 32
+        // GPU 60 秒走势
+        spark(PAD, 116, W - PAD * 2, 26, histGpu, accent)
 
-        sep(y, inset: PAD)
+        // ---- CPU 占用 ----
+        txt("占用", PAD, 158, font(10.5, .medium), cap)
+        txtR("\(Int((s.cpuLoad * 100).rounded()))%", W - PAD, 157, mono(12, .semibold), sub)
+        bar(PAD, 178, W - PAD * 2, 4, CGFloat(s.cpuLoad), accent)
 
-        y += 12
-        txt("处理器", PAD, y + 6, lbl, lblC)
-        txtR(String(format: "%.0f°C", s.cpuTemp), W - PAD, y - 4, mono(26, .semibold), tempColor())
-        y += 32
+        // ---- 统一内存（整块可点：查看进程排行）----
+        txt("统一内存", PAD, 200, font(10.5, .medium), cap)
+        drawParts([(String(format: "%.1f", s.memUsed), mono(17, .semibold), numC),
+                   (String(format: " / %.0f GB", s.memTotal), font(11, .medium), sub)],
+                  rightX: W - PAD, y: 194)
 
-        bar(PAD, y, W - PAD * 2, 4, CGFloat(s.cpuLoad), accent)
-        y += 12
-
-        txt("占用", PAD, y, lbl, lblC)
-        txtR("\(Int((s.cpuLoad * 100).rounded()))%", W - PAD, y, mono(11, .medium), dimNum)
-        y += 24
-
-        sep(y, inset: PAD)
-
-        y += 12
-        // 统一内存：CPU 与 GPU 共用同一块物理内存，GPU 占用是这 64GB 里的一个切片，
-        // 不能当成独立的「显存」再列一块，否则两块相加会超过物理总量
         let gpuGB = max(0, min(s.gpuMem, s.memUsed))
         let otherGB = max(0, s.memUsed - gpuGB)
-        txt("统一内存", PAD, y + 3, lbl, lblC)
-        txtR(String(format: "%.1f / %.0f GB", s.memUsed, s.memTotal), W - PAD, y,
-             mono(15, .medium), numC)
-        y += 26
-
         let total = s.memTotal > 0 ? CGFloat(s.memTotal) : 64
-        stackedBar(PAD, y, W - PAD * 2, 5, [
+        stackedBar(PAD, 224, W - PAD * 2, 6, [
             (CGFloat(gpuGB) / total, accent),
-            (CGFloat(otherGB) / total, NSColor.labelColor.withAlphaComponent(0.38)),
+            (CGFloat(otherGB) / total, NSColor.labelColor.withAlphaComponent(0.34)),
         ])
-        y += 16
 
-        txt(String(format: "GPU %.1f GB · 其余 %.1f GB", gpuGB, otherGB),
-            PAD, y, font(10, .regular), NSColor.tertiaryLabelColor)
-        txtR("›", W - PAD, y - 3, font(15, .medium), NSColor.tertiaryLabelColor)   // 提示可点开
-        y += 20
+        txt(String(format: "GPU %.1f GB · 其余 %.1f GB", gpuGB, otherGB), PAD, 236, font(10, .regular), sub)
+        txtR("详情 ›", W - PAD, 236, font(10, .medium), NSColor.labelColor.withAlphaComponent(0.72))
 
-        sep(y, inset: PAD)
-
-        y += 12
-        txt("风扇", PAD, y + 3, lbl, lblC)
-        var fanStr = "--"
+        // ---- 风扇 / 整机功耗（两列）----
+        txt("风扇", PAD, 276, font(10.5, .medium), cap)
         if s.fanCount >= 2 {
-            fanStr = String(format: "%.0f · %.0f RPM", s.fan0, s.fan1)
+            drawParts([(String(format: "%.0f · %.0f", s.fan0, s.fan1), mono(13, .medium), numC),
+                       (" RPM", font(10, .medium), sub)], x: PAD, y: 290)
         } else if s.fanCount == 1 {
-            fanStr = String(format: "%.0f RPM", s.fan0)
+            drawParts([(String(format: "%.0f", s.fan0), mono(13, .medium), numC),
+                       (" RPM", font(10, .medium), sub)], x: PAD, y: 290)
+        } else {
+            drawParts([("--", mono(13, .medium), sub)], x: PAD, y: 290)
         }
-        txtR(fanStr, W - PAD, y, mono(13, .medium), numC)
 
-        y += 22
-        txt("整机功耗", PAD, y + 3, lbl, lblC)
-        txtR(s.powerW > 0 ? String(format: "%.1f W", s.powerW) : "--",
-             W - PAD, y, mono(13, .medium), numC)
+        txtR("整机功耗", W - PAD, 276, font(10.5, .medium), cap)
+        if s.powerW > 0 {
+            drawParts([(String(format: "%.1f", s.powerW), mono(13, .medium), numC),
+                       (" W", font(10, .medium), sub)], rightX: W - PAD, y: 290)
+        } else {
+            drawParts([("--", mono(13, .medium), sub)], rightX: W - PAD, y: 290)
+        }
 
-        // 页脚
+        // ---- 页脚 ----
         let dot = NSBezierPath(ovalIn: NSRect(x: PAD, y: H - 16, width: 5, height: 5))
         NSColor.systemRed.withAlphaComponent(0.85).setFill()
         dot.fill()
-        txt("记录中 · 每 1 秒", PAD + 9, H - 20, font(10, .regular), NSColor.tertiaryLabelColor)
-        txtR(clock, W - PAD, H - 20, mono(10, .regular), NSColor.tertiaryLabelColor)
+        txt("记录中 · 每 1 秒", PAD + 9, H - 20, font(10, .regular), sub)
+        txtR(clock, W - PAD, H - 20, mono(10, .regular), sub)
+    }
+
+    /// 混排：大数字 + 小单位/说明，支持左对齐（x）或右对齐（rightX）
+    private func drawParts(_ parts: [(String, NSFont, NSColor)],
+                           x: CGFloat? = nil, rightX: CGFloat? = nil, y: CGFloat) {
+        let att = NSMutableAttributedString()
+        for (str, f, c) in parts {
+            att.append(NSAttributedString(string: str, attributes: [.font: f, .foregroundColor: c]))
+        }
+        let w = att.size().width
+        let px = rightX.map { $0 - w } ?? (x ?? 0)
+        att.draw(at: NSPoint(x: px, y: y))
     }
 
     // ---------- 内存占用排行（点展开态的「统一内存」整块进入） ----------
@@ -508,7 +510,7 @@ final class PanelView: NSView {
         if expanded {
             // 展开态：⌃ 收起；点「统一内存」整块 → 看进程排行
             if p.y < 34 && p.x > boxW - PAD - 40 { onToggle?() }
-            else if p.y > 197 && p.y < 271 { onOpenMemTop?() }
+            else if p.y > 184 && p.y < 258 { onOpenMemTop?() }
         } else {
             // 收起态：点任意位置展开
             onToggle?()
