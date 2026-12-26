@@ -33,6 +33,7 @@ Double-click `硬件监控.app`. It appears in the top-right corner and has no D
 
   Saved to UserDefaults (`glass`) and restored on launch.
 - **Weather** — the title row shows `city condition temp°` (e.g. `香港 多云 10°`), fetched at launch and refreshed every 10 minutes. Located by egress IP (ipwho.is); override with `defaults write local.hwmon.mac weatherCity 深圳` and restart. Falls back to the last cached value (30 min) or stays hidden offline.
+- **Network** — bottom row shows `下载 x · 上传 y` (download / upload) from the `en*` physical NICs, computed as a 1-second delta of the 64-bit byte counters; before the first sample it shows `--`.
 - **Memory ranking** — in the expanded panel, click the **unified memory** block to switch to a per-process ranking (top 8 processes by physical memory footprint: name + GB, bars relative to the top entry). Click anywhere or **返回** to go back. Refreshes every second, no root.
 - **Drag** — drag from anywhere on the panel.
 - **Quit** — click the **×** at the top-right (quits the process).
@@ -52,6 +53,7 @@ Double-click `硬件监控.app`. It appears in the top-right corner and has no D
 | System power | SMC `PSTR` (system power); fallback `PDTR` (DC input) on AC; `PPBR` (battery discharge) on battery. Refreshes every second | No |
 | Process memory ranking | libproc `proc_listpids` + `proc_pid_rusage`(RUSAGE_INFO_V4) → `ri_phys_footprint`, top 8 | No |
 | Weather | Network: ipwho.is (egress IP geolocation) + Open-Meteo `current.temperature_2m` / `weather_code` (WMO code → Chinese text) | No (needs network) |
+| Network speed | sysctl `NET_RT_IFLIST2` (`if_msghdr2.ifm_data.ifi_ibytes / ifi_obytes`, `en*` UP interfaces only), 1 s delta | No |
 | Per-component (CPU/GPU) power | IOReport `Energy Model` / `powermetrics` | No (IOReport not implemented) |
 
 ## Data logging
@@ -92,6 +94,7 @@ Prints per day: peak temperature and when it happened, average temperature, cumu
 - **`PowerTelemetryData.SystemPowerIn` from the battery telemetry refreshes about once per minute** — too coarse, and not used by this app.
 - **No separate GPU temperature sensor.** On Apple Silicon CPU and GPU share one die; the `PMU tdev*` sensors return invalid values (-9200) on this machine, so only the CPU die temperature is shown.
 - **One memory pool, no "VRAM".** Apple Silicon uses unified memory (64 GB here). The panel shows a single "unified memory" row; the GPU's share is drawn as a blue segment inside that same bar and annotated "GPU x GB · rest y GB" — it is a slice of the total, not an extra pool.
+- **Network counts `en*` physical interfaces only** (utun/awdl/lo0 excluded); the rate is the average over the last sampling interval (1 s), not instantaneous.
 - **Weather needs the network:** offline it shows the last cache or nothing; the WMO-code → Chinese mapping is hand-written; behind a proxy/VPN the detected city may be the proxy's location.
 - **The ranking is partial:** only processes the current user may inspect are listed (about 450 of 689 PIDs on this machine); system/root processes are skipped, so the top 8 do not add up to the total unified memory in use.
 - **Temperature is the hottest die sensor**, not one specific core — the max of the 13 `PMU tdie` sensors.

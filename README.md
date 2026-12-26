@@ -33,6 +33,7 @@
 
   选择记在 UserDefaults `glass`，重启保持。
 - **天气**：标题右侧显示「城市 天气 温度°」（如 `香港 多云 10°`），启动时取一次、之后每 10 分钟刷新。默认按出口 IP 定位（ipwho.is）；城市不准可用 `defaults write local.hwmon.mac weatherCity 深圳` 后重启，按中文城市名重新定位（会自动消歧到城市级：`长春` 补成 `长春市`，不会匹配到同名村庄）。取不到时显示上次缓存（30 分钟内）或不显示，不影响其他功能
+- **网络**：底部一行「下载 … · 上传 …」，按秒统计 `en*` 物理网卡收发（VPN 隧道流量已含在 en0，不重复算）；首次采样前显示 `--`，空闲时系统后台会有几 KB/s 属正常
 - **内存排行**：展开态点「统一内存」这一块 → 切到内存排行（占用最大的 8 个进程：名称 + GB，条长相对榜首）；点任意处或「返回」回主面板。每秒刷新，不用 root。进程名尽量走中文本地化：微信、访达取系统名；Electron 主进程显示为其 .app 名（如 WorkBuddy）；Helper 显示为「WorkBuddy 渲染进程」「… GPU 进程」；无中文名的命令行工具（python3.13、editor_sdk）保留原名
 - **拖动**：按住面板任意位置拖
 - **关闭**：点右上角 ×（直接退出进程，不是隐藏）
@@ -52,6 +53,7 @@
 | 整机功耗 | SMC `PSTR`（系统功耗）；接电源时兜底 `PDTR`（DC 输入），电池供电时用 `PPBR`（电池放电功率）。1 秒刷新 | 否 |
 | 进程内存排行 | libproc `proc_listpids` + `proc_pid_rusage`(RUSAGE_INFO_V4) → `ri_phys_footprint`，取最大的 8 个 | 否 |
 | 天气 | 联网：ipwho.is 按出口 IP 定位（仅此一次请求）；Open-Meteo `current.temperature_2m` / `weather_code`（WMO 码转中文） | 否（需联网） |
+| 网络速率 | sysctl `NET_RT_IFLIST2`（`if_msghdr2.ifm_data.ifi_ibytes / ifi_obytes`，仅 `en*` 且 UP 的接口），逐秒差分 | 否 |
 | CPU/GPU 分项功耗 | IOReport `Energy Model` / `powermetrics` | 否（IOReport 未实现）|
 
 
@@ -94,6 +96,7 @@ python3 汇总.py 2026-11-01 2026-11-30   # 指定区间
 - **电池遥测 `PowerTelemetryData.SystemPowerIn` 的刷新周期约 60 秒**，比 SMC 慢得多，本程序没用它。
 - **GPU 温度没有独立传感器**。Apple Silicon 的 CPU 与 GPU 在同一块 die 上，`PMU tdev*` 系列在本机返回无效值（-9200），所以只显示 CPU die 温度。
 - **内存只有一块，没有"显存"**。Apple Silicon 是统一内存架构，CPU 和 GPU 共用同一组物理内存（本机 64GB）。所以面板只列一条「统一内存」，GPU 占用以蓝色分段画在这条里，下面再标「GPU x GB · 其余 y GB」——GPU 那部分是总量里的切片，不是额外的池子。
+- **网络只统计 en\* 物理网卡**：utun/awdl/lo0 等虚拟接口不计；速率是相邻两次采样的平均（1 秒），不是瞬时值；接口切换（Wi-Fi→有线）时会有一秒的跳变。
 - **天气需要联网**：离线时显示上次缓存或留空；WMO 天气码到中文是自定义映射（晴/多云/阴/小雨/雷阵雨…）。出口 IP 在代理/VPN 后时定位到的可能是代理机房城市。
 - **内存排行读不全**。只能读到当前用户有权限的进程（本机实测 689 个进程里约 450 个可读），系统/root 进程会被跳过，所以 8 项之和小于「统一内存已用」。
 - **温度取的是 die 最高值**，不是某个特定核心。13 个传感器里挑最大的那个，最能反映热点。

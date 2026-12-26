@@ -16,6 +16,7 @@ import Cocoa
 @_silgen_name("sens_mem_top_gb")      func sens_mem_top_gb(_ i: Int32) -> Double
 @_silgen_name("sens_mem_top_pid")     func sens_mem_top_pid(_ i: Int32) -> Int32
 @_silgen_name("sens_mem_top_path")    func sens_mem_top_path(_ i: Int32) -> UnsafePointer<CChar>?
+@_silgen_name("sens_net_rate")        func sens_net_rate(_ rx: UnsafeMutablePointer<Double>, _ tx: UnsafeMutablePointer<Double>) -> Int32
 
 // 展开尺寸
 let W: CGFloat = 288
@@ -78,6 +79,8 @@ struct Snap {
     var gpuUtil: Int = -1
     var gpuMem: Double = 0
     var powerW: Double = -1
+    var netDown: Double = -1   // B/s，-1=还没测到
+    var netUp: Double = -1
 }
 
 enum PanelMode { case main, memTop }
@@ -316,60 +319,66 @@ final class PanelView: NSView {
         x1.stroke()
 
         // ---- 主指标：GPU 占用 | 处理器温度（并列大数，无分隔线）----
-        txt("图形处理器", PAD, 46, font(10.5, .medium), cap)
-        txtR("处理器", W - PAD, 46, font(10.5, .medium), cap)
+        txt("图形处理器", PAD, 44, font(10.5, .medium), cap)
+        txtR("处理器", W - PAD, 44, font(10.5, .medium), cap)
 
         let hero = mono(38, .semibold)
         let unit = font(15, .medium)
         drawParts([(s.gpuUtil >= 0 ? "\(s.gpuUtil)" : "--", hero, numC), ("%", unit, sub)],
-                  x: PAD, y: 58)
+                  x: PAD, y: 56)
         drawParts([(String(format: "%.0f", s.cpuTemp), hero, tempColor()), ("°C", unit, sub)],
-                  rightX: W - PAD, y: 58)
+                  rightX: W - PAD, y: 56)
 
         // GPU 60 秒走势
-        spark(PAD, 116, W - PAD * 2, 26, histGpu, accent)
+        spark(PAD, 110, W - PAD * 2, 24, histGpu, accent)
 
         // ---- CPU 占用 ----
-        txt("占用", PAD, 158, font(10.5, .medium), cap)
-        txtR("\(Int((s.cpuLoad * 100).rounded()))%", W - PAD, 157, mono(12, .semibold), sub)
-        bar(PAD, 178, W - PAD * 2, 4, CGFloat(s.cpuLoad), accent)
+        txt("占用", PAD, 146, font(10.5, .medium), cap)
+        txtR("\(Int((s.cpuLoad * 100).rounded()))%", W - PAD, 145, mono(12, .semibold), sub)
+        bar(PAD, 164, W - PAD * 2, 4, CGFloat(s.cpuLoad), accent)
 
         // ---- 统一内存（整块可点：查看进程排行）----
-        txt("统一内存", PAD, 200, font(10.5, .medium), cap)
+        txt("统一内存", PAD, 182, font(10.5, .medium), cap)
         drawParts([(String(format: "%.1f", s.memUsed), mono(17, .semibold), numC),
                    (String(format: " / %.0f GB", s.memTotal), font(11, .medium), sub)],
-                  rightX: W - PAD, y: 194)
+                  rightX: W - PAD, y: 176)
 
         let gpuGB = max(0, min(s.gpuMem, s.memUsed))
         let otherGB = max(0, s.memUsed - gpuGB)
         let total = s.memTotal > 0 ? CGFloat(s.memTotal) : 64
-        stackedBar(PAD, 224, W - PAD * 2, 6, [
+        stackedBar(PAD, 206, W - PAD * 2, 6, [
             (CGFloat(gpuGB) / total, accent),
             (CGFloat(otherGB) / total, NSColor.labelColor.withAlphaComponent(0.34)),
         ])
 
-        txt(String(format: "GPU %.1f GB · 其余 %.1f GB", gpuGB, otherGB), PAD, 236, font(10, .regular), sub)
-        txtR("详情 ›", W - PAD, 236, font(10, .medium), NSColor.labelColor.withAlphaComponent(0.72))
+        txt(String(format: "GPU %.1f GB · 其余 %.1f GB", gpuGB, otherGB), PAD, 218, font(10, .regular), sub)
+        txtR("详情 ›", W - PAD, 218, font(10, .medium), NSColor.labelColor.withAlphaComponent(0.72))
 
         // ---- 风扇 / 整机功耗（两列）----
-        txt("风扇", PAD, 276, font(10.5, .medium), cap)
+        txt("风扇", PAD, 246, font(10.5, .medium), cap)
         if s.fanCount >= 2 {
             drawParts([(String(format: "%.0f · %.0f", s.fan0, s.fan1), mono(13, .medium), numC),
-                       (" RPM", font(10, .medium), sub)], x: PAD, y: 290)
+                       (" RPM", font(10, .medium), sub)], x: PAD, y: 260)
         } else if s.fanCount == 1 {
             drawParts([(String(format: "%.0f", s.fan0), mono(13, .medium), numC),
-                       (" RPM", font(10, .medium), sub)], x: PAD, y: 290)
+                       (" RPM", font(10, .medium), sub)], x: PAD, y: 260)
         } else {
-            drawParts([("--", mono(13, .medium), sub)], x: PAD, y: 290)
+            drawParts([("--", mono(13, .medium), sub)], x: PAD, y: 260)
         }
 
-        txtR("整机功耗", W - PAD, 276, font(10.5, .medium), cap)
+        txtR("整机功耗", W - PAD, 246, font(10.5, .medium), cap)
         if s.powerW > 0 {
             drawParts([(String(format: "%.1f", s.powerW), mono(13, .medium), numC),
-                       (" W", font(10, .medium), sub)], rightX: W - PAD, y: 290)
+                       (" W", font(10, .medium), sub)], rightX: W - PAD, y: 260)
         } else {
-            drawParts([("--", mono(13, .medium), sub)], rightX: W - PAD, y: 290)
+            drawParts([("--", mono(13, .medium), sub)], rightX: W - PAD, y: 260)
         }
+
+        // ---- 网络（下载 / 上传）----
+        txt("网络", PAD, 286, font(10.5, .medium), cap)
+        drawParts([("下载 ", font(10, .regular), sub), (rateStr(s.netDown), mono(12, .medium), numC),
+                   ("   上传 ", font(10, .regular), sub), (rateStr(s.netUp), mono(12, .medium), numC)],
+                  rightX: W - PAD, y: 284)
 
         // ---- 页脚 ----
         let dot = NSBezierPath(ovalIn: NSRect(x: PAD, y: H - 16, width: 5, height: 5))
@@ -377,6 +386,15 @@ final class PanelView: NSView {
         dot.fill()
         txt("记录中 · 每 1 秒", PAD + 9, H - 20, font(10, .regular), sub)
         txtR(clock, W - PAD, H - 20, mono(10, .regular), sub)
+    }
+
+    /// 速率格式化（B/s → KB/s / MB/s / GB/s）
+    private func rateStr(_ bps: Double) -> String {
+        if bps < 0 { return "--" }
+        if bps < 1024 { return String(format: "%.0f B/s", bps) }
+        if bps < 1024 * 1024 { return String(format: "%.0f KB/s", bps / 1024) }
+        if bps < 1024 * 1024 * 1024 { return String(format: "%.1f MB/s", bps / 1048576) }
+        return String(format: "%.2f GB/s", bps / 1073741824)
     }
 
     /// 混排：大数字 + 小单位/说明，支持左对齐（x）或右对齐（rightX）
@@ -510,7 +528,7 @@ final class PanelView: NSView {
         if expanded {
             // 展开态：⌃ 收起；点「统一内存」整块 → 看进程排行
             if p.y < 34 && p.x > boxW - PAD - 40 { onToggle?() }
-            else if p.y > 184 && p.y < 258 { onOpenMemTop?() }
+            else if p.y > 168 && p.y < 240 { onOpenMemTop?() }
         } else {
             // 收起态：点任意位置展开
             onToggle?()
@@ -908,6 +926,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             s.gpuUtil = Int(sens_gpu_util())
             s.gpuMem = sens_gpu_mem_used_gb()
             s.powerW = sens_power_w()
+            var nrx = 0.0, ntx = 0.0
+            if sens_net_rate(&nrx, &ntx) != 0 { s.netDown = nrx; s.netUp = ntx }
 
             // 只有内存排行视图开着才枚举进程（枚举 700 个 pid 是有代价的）
             var top: [(pid: Int32, raw: String, path: String, gb: Double)] = []

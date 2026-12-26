@@ -19,4 +19,9 @@ double sens_mem_top_gb(int idx);
 int    sens_mem_top_pid(int idx);
 const char *sens_mem_top_path(int idx);
 
+
+
+/* 网络速率（物理网卡 en*，字节/秒）：首次调用只建基线返回 0 */
+int    sens_net_rate(double *rx_bps, double *tx_bps);
+
 #endif

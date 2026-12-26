@@ -358,3 +358,59 @@ const char *sens_mem_top_path(int idx) {
     if (idx < 0 || idx >= g_mt_n) return NULL;
     return g_mt_path[idx];
 }
+
+/* ---------------- 网络速率（en* 物理网卡） ---------------- */
+#include <net/if.h>
+#include <net/route.h>
+#include <time.h>
+
+static uint64_t g_net_rx = 0, g_net_tx = 0;
+static struct timespec g_net_ts = {0, 0};
+static int g_net_ok = 0;
+
+static int net_totals(uint64_t *rx, uint64_t *tx) {
+    int mib[6] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
+    size_t len = 0;
+    if (sysctl(mib, 6, NULL, &len, NULL, 0) < 0 || len == 0) return -1;
+    char *buf = (char *)malloc(len);
+    if (!buf) return -1;
+    if (sysctl(mib, 6, buf, &len, NULL, 0) < 0) { free(buf); return -1; }
+    uint64_t r = 0, t = 0;
+    char *p = buf, *end = buf + len;
+    while (p + (int)sizeof(struct if_msghdr) <= end) {
+        struct if_msghdr *ifm = (struct if_msghdr *)p;
+        if (ifm->ifm_msglen <= 0) break;
+        if (ifm->ifm_type == RTM_IFINFO2) {
+            struct if_msghdr2 *m2 = (struct if_msghdr2 *)ifm;
+            char name[IFNAMSIZ] = {0};
+            if (if_indextoname(m2->ifm_index, name) &&
+                strncmp(name, "en", 2) == 0 && (m2->ifm_flags & IFF_UP)) {
+                r += m2->ifm_data.ifi_ibytes;
+                t += m2->ifm_data.ifi_obytes;
+            }
+        }
+        p += ifm->ifm_msglen;
+    }
+    free(buf);
+    *rx = r; *tx = t;
+    return 0;
+}
+
+int sens_net_rate(double *rx_bps, double *tx_bps) {
+    uint64_t r = 0, t = 0;
+    if (net_totals(&r, &t) != 0) return 0;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (!g_net_ok) {                     /* 第一次只记基线 */
+        g_net_ok = 1; g_net_rx = r; g_net_tx = t; g_net_ts = now;
+        return 0;
+    }
+    double dt = (double)(now.tv_sec - g_net_ts.tv_sec) + (double)(now.tv_nsec - g_net_ts.tv_nsec) / 1e9;
+    if (dt < 0.2) return 0;
+    double dr = (r >= g_net_rx) ? (double)(r - g_net_rx) : 0.0;   /* 防计数器回绕 */
+    double db = (t >= g_net_tx) ? (double)(t - g_net_tx) : 0.0;
+    *rx_bps = dr / dt;
+    *tx_bps = db / dt;
+    g_net_rx = r; g_net_tx = t; g_net_ts = now;
+    return 1;
+}
