@@ -32,6 +32,7 @@ Double-click `硬件监控.app`. It appears in the top-right corner and has no D
   | Nearly solid | 5.6% |
 
   Saved to UserDefaults (`glass`) and restored on launch.
+- **Memory ranking** — in the expanded panel, click the **unified memory** block to switch to a per-process ranking (top 8 processes by physical memory footprint: name + GB, bars relative to the top entry). Click anywhere or **返回** to go back. Refreshes every second, no root.
 - **Drag** — drag from anywhere on the panel.
 - **Quit** — click the **×** at the top-right (quits the process).
 - **Position memory** — reopens where you left it.
@@ -48,6 +49,7 @@ Double-click `硬件监控.app`. It appears in the top-right corner and has no D
 | GPU utilization | IORegistry `PerformanceStatistics` → `Device Utilization %` | No |
 | GPU memory in use | Same → `In use system memory` — **a slice of unified memory, not separate VRAM** | No |
 | System power | SMC `PSTR` (system power); fallback `PDTR` (DC input) on AC; `PPBR` (battery discharge) on battery. Refreshes every second | No |
+| Process memory ranking | libproc `proc_listpids` + `proc_pid_rusage`(RUSAGE_INFO_V4) → `ri_phys_footprint`, top 8 | No |
 | Per-component (CPU/GPU) power | IOReport `Energy Model` / `powermetrics` | No (IOReport not implemented) |
 
 ## Data logging
@@ -88,6 +90,7 @@ Prints per day: peak temperature and when it happened, average temperature, cumu
 - **`PowerTelemetryData.SystemPowerIn` from the battery telemetry refreshes about once per minute** — too coarse, and not used by this app.
 - **No separate GPU temperature sensor.** On Apple Silicon CPU and GPU share one die; the `PMU tdev*` sensors return invalid values (-9200) on this machine, so only the CPU die temperature is shown.
 - **One memory pool, no "VRAM".** Apple Silicon uses unified memory (64 GB here). The panel shows a single "unified memory" row; the GPU's share is drawn as a blue segment inside that same bar and annotated "GPU x GB · rest y GB" — it is a slice of the total, not an extra pool.
+- **The ranking is partial:** only processes the current user may inspect are listed (about 450 of 689 PIDs on this machine); system/root processes are skipped, so the top 8 do not add up to the total unified memory in use.
 - **Temperature is the hottest die sensor**, not one specific core — the max of the 13 `PMU tdie` sensors.
 
 ## Differences from the Windows version

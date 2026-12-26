@@ -265,3 +265,77 @@ double sens_power_w(void) {
     if (ok && p > 0.05 && p < 500) return p;
     return -1;
 }
+
+/* ---------------- 进程级内存排行 ---------------- */
+/* 数据源：libproc 的 proc_listpids + proc_pid_rusage(RUSAGE_INFO_V4).ri_phys_footprint，
+   与活动监视器「内存」列同源，普通用户即可读取（他人的/root 进程读不到会直接跳过）。
+   只看当前用户能读到的进程，所以 Top 列表加起来会小于「统一内存已用」。 */
+#include <libproc.h>
+#include <sys/proc_info.h>
+
+#define SENS_MEMTOP_MAX 12
+static char   g_mt_name[SENS_MEMTOP_MAX][48];
+static double g_mt_gb[SENS_MEMTOP_MAX];
+static int    g_mt_n = 0;
+
+typedef struct { double gb; char name[48]; } memtop_row;
+
+int sens_mem_top_refresh(int limit) {
+    g_mt_n = 0;
+    if (limit < 1) limit = 1;
+    if (limit > SENS_MEMTOP_MAX) limit = SENS_MEMTOP_MAX;
+
+    int bytes = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+    if (bytes <= 0) return 0;
+    int cap = bytes / (int)sizeof(pid_t) + 32;
+    pid_t *pids = (pid_t *)malloc(sizeof(pid_t) * (size_t)cap);
+    if (!pids) return 0;
+    int got = proc_listpids(PROC_ALL_PIDS, 0, pids, (uint32_t)(cap * sizeof(pid_t)));
+    int np = got / (int)sizeof(pid_t);
+    if (np <= 0) { free(pids); return 0; }
+
+    memtop_row *rows = (memtop_row *)malloc(sizeof(memtop_row) * (size_t)np);
+    if (!rows) { free(pids); return 0; }
+    int nr = 0;
+    for (int i = 0; i < np && i < cap; i++) {
+        pid_t p = pids[i];
+        if (p <= 0) continue;
+        struct rusage_info_v4 ri;
+        memset(&ri, 0, sizeof ri);
+        if (proc_pid_rusage(p, RUSAGE_INFO_V4, (rusage_info_t *)&ri) != 0) continue;
+        double gb = (double)ri.ri_phys_footprint / 1073741824.0;
+        if (gb < 0.005) continue;                    /* 5MB 以下不列 */
+        char nm[48] = {0};
+        if (proc_name(p, nm, sizeof nm) <= 0) snprintf(nm, sizeof nm, "pid %d", (int)p);
+        /* 去掉控制字符，避免画的时候乱码 */
+        for (char *q = nm; *q; q++) if ((unsigned char)*q < 0x20) *q = ' ';
+        rows[nr].gb = gb;
+        strlcpy(rows[nr].name, nm, sizeof rows[nr].name);
+        nr++;
+    }
+    /* 选最大的 limit 个（nr 几百，limit ≤ 12，直接反复取最大即可） */
+    int out = 0;
+    for (int k = 0; k < limit; k++) {
+        int best = -1;
+        for (int i = 0; i < nr; i++) if (rows[i].gb >= 0 && (best < 0 || rows[i].gb > rows[best].gb)) best = i;
+        if (best < 0) break;
+        g_mt_gb[out] = rows[best].gb;
+        strlcpy(g_mt_name[out], rows[best].name, sizeof g_mt_name[out]);
+        rows[best].gb = -1;
+        out++;
+    }
+    g_mt_n = out;
+    free(rows);
+    free(pids);
+    return g_mt_n;
+}
+
+const char *sens_mem_top_name(int idx) {
+    if (idx < 0 || idx >= g_mt_n) return NULL;
+    return g_mt_name[idx];
+}
+
+double sens_mem_top_gb(int idx) {
+    if (idx < 0 || idx >= g_mt_n) return 0;
+    return g_mt_gb[idx];
+}

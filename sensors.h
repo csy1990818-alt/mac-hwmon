@@ -12,4 +12,9 @@ int    sens_gpu_util(void);
 double sens_gpu_mem_used_gb(void);
 double sens_power_w(void);
 
+/* 进程级内存排行（物理占用，不含 root）：调用 refresh 后按 idx 读 name/gb */
+int    sens_mem_top_refresh(int limit);
+const char *sens_mem_top_name(int idx);
+double sens_mem_top_gb(int idx);
+
 #endif

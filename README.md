@@ -32,6 +32,7 @@
   | 接近实心 | 5.6% |
 
   选择记在 UserDefaults `glass`，重启保持。
+- **内存排行**：展开态点「统一内存」这一块 → 切到内存排行（占用最大的 8 个进程：名称 + GB，条长相对榜首）；点任意处或「返回」回主面板。每秒刷新，不用 root
 - **拖动**：按住面板任意位置拖
 - **关闭**：点右上角 ×（直接退出进程，不是隐藏）
 - **位置记忆**：下次启动回到上次的位置
@@ -48,6 +49,7 @@
 | GPU 占用 | IORegistry `PerformanceStatistics` → `Device Utilization %` | 否 |
 | GPU 占用内存 | 同上 → `In use system memory`，**是统一内存里的一块，不是独立显存** | 否 |
 | 整机功耗 | SMC `PSTR`（系统功耗）；接电源时兜底 `PDTR`（DC 输入），电池供电时用 `PPBR`（电池放电功率）。1 秒刷新 | 否 |
+| 进程内存排行 | libproc `proc_listpids` + `proc_pid_rusage`(RUSAGE_INFO_V4) → `ri_phys_footprint`，取最大的 8 个 | 否 |
 | CPU/GPU 分项功耗 | IOReport `Energy Model` / `powermetrics` | 否（IOReport 未实现）|
 
 
@@ -90,6 +92,7 @@ python3 汇总.py 2026-11-01 2026-11-30   # 指定区间
 - **电池遥测 `PowerTelemetryData.SystemPowerIn` 的刷新周期约 60 秒**，比 SMC 慢得多，本程序没用它。
 - **GPU 温度没有独立传感器**。Apple Silicon 的 CPU 与 GPU 在同一块 die 上，`PMU tdev*` 系列在本机返回无效值（-9200），所以只显示 CPU die 温度。
 - **内存只有一块，没有"显存"**。Apple Silicon 是统一内存架构，CPU 和 GPU 共用同一组物理内存（本机 64GB）。所以面板只列一条「统一内存」，GPU 占用以蓝色分段画在这条里，下面再标「GPU x GB · 其余 y GB」——GPU 那部分是总量里的切片，不是额外的池子。
+- **内存排行读不全**。只能读到当前用户有权限的进程（本机实测 689 个进程里约 450 个可读），系统/root 进程会被跳过，所以 8 项之和小于「统一内存已用」。
 - **温度取的是 die 最高值**，不是某个特定核心。13 个传感器里挑最大的那个，最能反映热点。
 
 ## 与 Windows 版的差别
