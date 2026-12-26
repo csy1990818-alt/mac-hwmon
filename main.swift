@@ -92,6 +92,7 @@ final class PanelView: NSView {
     var boxW: CGFloat = W
     var boxH: CGFloat = H
     var histGpu: [Double] = []
+    var weatherText = ""          // 例如「香港 多云 9°」
     var onToggle: (() -> Void)?
     var onClose: (() -> Void)?
     var onOpenMemTop: (() -> Void)?
@@ -290,6 +291,16 @@ final class PanelView: NSView {
 
         // 标题
         txt("硬件监控", PAD, 13, font(13, .semibold), numC, kern: 0.5)
+
+        // 天气：标题与 ⌃ 之间右对齐；太长先去掉城市，再不行只留温度
+        if !weatherText.isEmpty {
+            let wf = font(11, .regular)
+            let parts = weatherText.split(separator: " ")
+            var ws = weatherText
+            if measure(ws, wf) > 146, parts.count >= 3 { ws = parts.suffix(2).joined(separator: " ") }
+            if measure(ws, wf) > 146, let last = parts.last { ws = String(last) }
+            txtR(ws, W - PAD - 46, 15, wf, NSColor.secondaryLabelColor)
+        }
 
         // 收起按钮
         chevron(W - PAD - 33, 20, up: true, NSColor.secondaryLabelColor)
@@ -605,6 +616,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var expanded = true
     var memTopOn = false   // 内存排行视图是否显示中（决定 tick 要不要枚举进程）
     let q = DispatchQueue(label: "sensor", qos: .utility)
+    var weatherTimer: Timer?
+    let wq = DispatchQueue(label: "weather", qos: .utility)
 
     /// 右键菜单：四档透明度
     lazy var glassMenu: NSMenu = {
@@ -709,6 +722,107 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.tick()
         }
         tick()
+        startWeather()
+    }
+
+    // MARK: - 天气（联网）：按出口 IP 定位 + Open-Meteo 当前天气
+    // 城市不准可用 defaults 覆盖：defaults write local.hwmon.mac weatherCity 深圳
+    func startWeather() {
+        if let cached = UserDefaults.standard.string(forKey: "weatherText"), !cached.isEmpty,
+           let at = UserDefaults.standard.object(forKey: "weatherAt") as? Double,
+           Date().timeIntervalSince1970 - at < 1800 {
+            view.weatherText = cached
+        }
+        weatherRefresh()
+        weatherTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            self?.weatherRefresh()
+        }
+    }
+
+    func weatherRefresh() {
+        let override = (UserDefaults.standard.string(forKey: "weatherCity") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        wq.async { [weak self] in
+            guard let self = self, let text = AppDelegate.fetchWeather(override: override) else { return }
+            DispatchQueue.main.async {
+                UserDefaults.standard.set(text, forKey: "weatherText")
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "weatherAt")
+                self.view.weatherText = text
+                self.view.needsDisplay = true
+            }
+        }
+    }
+
+    static func httpJSON(_ url: URL, timeout: TimeInterval = 8) -> [String: Any]? {
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let sem = DispatchSemaphore(value: 0)
+        var out: [String: Any]?
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            if let d = data, let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { out = o }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + timeout + 1)
+        return out
+    }
+
+    static func fetchWeather(override: String) -> String? {
+        var lat = 0.0, lon = 0.0, city = ""
+        if !override.isEmpty {
+            // 手动城市：先用 Open-Meteo 的地理编码（中文）换经纬度
+            let q = override.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? override
+            guard let geo = httpJSON(URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(q)&count=1&language=zh&format=json")!),
+                  let arr = geo["results"] as? [[String: Any]], let f = arr.first,
+                  let la = (f["latitude"] as? NSNumber)?.doubleValue,
+                  let lo = (f["longitude"] as? NSNumber)?.doubleValue else { return nil }
+            lat = la; lon = lo; city = (f["name"] as? String) ?? override
+        } else {
+            // 自动：按出口 IP 定位（不需要权限）
+            guard let g = httpJSON(URL(string: "https://ipwho.is/")!),
+                  (g["success"] as? Bool) == true,
+                  let la = (g["latitude"] as? NSNumber)?.doubleValue,
+                  let lo = (g["longitude"] as? NSNumber)?.doubleValue else { return nil }
+            lat = la; lon = lo
+            let cc = (g["country_code"] as? String) ?? ""
+            city = (g["city"] as? String) ?? (g["region"] as? String) ?? ""
+            if cc == "HK" { city = "香港" } else if cc == "MO" { city = "澳门" }
+        }
+        let u = String(format: "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code&timezone=auto", lat, lon)
+        guard let w = httpJSON(URL(string: u)!),
+              let cur = w["current"] as? [String: Any],
+              let t = (cur["temperature_2m"] as? NSNumber)?.doubleValue,
+              let code = (cur["weather_code"] as? NSNumber)?.intValue else { return nil }
+        let desc = wmoZh(code)
+        let temp = Int(t.rounded())
+        return city.isEmpty ? "\(desc) \(temp)°" : "\(city) \(desc) \(temp)°"
+    }
+
+    /// WMO 天气码 → 中文
+    static func wmoZh(_ c: Int) -> String {
+        switch c {
+        case 0: return "晴"
+        case 1: return "晴间少云"
+        case 2: return "多云"
+        case 3: return "阴"
+        case 45, 48: return "雾"
+        case 51, 53, 55: return "毛毛雨"
+        case 56, 57: return "冻毛毛雨"
+        case 61: return "小雨"
+        case 63: return "中雨"
+        case 65: return "大雨"
+        case 66, 67: return "冻雨"
+        case 71: return "小雪"
+        case 73: return "中雪"
+        case 75: return "大雪"
+        case 77: return "雪粒"
+        case 80: return "小阵雨"
+        case 81: return "阵雨"
+        case 82: return "强阵雨"
+        case 85, 86: return "阵雪"
+        case 95: return "雷阵雨"
+        case 96, 99: return "雷暴冰雹"
+        default: return "多云"
+        }
     }
 
     /// 切换大/小，保持右上角不动
