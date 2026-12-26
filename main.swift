@@ -766,16 +766,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return out
     }
 
+    /// Open-Meteo 地理编码：中文库里城市叫「长春市」而不叫「长春」，直接搜会命中同名村子。
+    /// 所以候选里优先取带人口（城市级）的，没有就补一个「市」字再搜。
+    static func geocodeZh(_ name: String) -> (lat: Double, lon: Double, name: String)? {
+        func search(_ q0: String) -> [[String: Any]] {
+            let q = q0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q0
+            guard let g = httpJSON(URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(q)&count=10&language=zh&format=json")!),
+                  let arr = g["results"] as? [[String: Any]] else { return [] }
+            return arr
+        }
+        func pick(_ arr: [[String: Any]]) -> [String: Any]? {
+            // 人口最大的那个（0/缺失表示村镇级）；全都没有人口数据则返回 nil
+            var best: [String: Any]? = nil, bestPop = 0.0
+            for c in arr {
+                let p = (c["population"] as? NSNumber)?.doubleValue ?? 0
+                if p > bestPop { bestPop = p; best = c }
+            }
+            return best
+        }
+        var f = pick(search(name))
+        if f == nil && !name.hasSuffix("市") { f = pick(search(name + "市")) }
+        guard let c = f,
+              let la = (c["latitude"] as? NSNumber)?.doubleValue,
+              let lo = (c["longitude"] as? NSNumber)?.doubleValue else { return nil }
+        return (la, lo, (c["name"] as? String) ?? name)
+    }
+
     static func fetchWeather(override: String) -> String? {
         var lat = 0.0, lon = 0.0, city = ""
         if !override.isEmpty {
-            // 手动城市：先用 Open-Meteo 的地理编码（中文）换经纬度
-            let q = override.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? override
-            guard let geo = httpJSON(URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(q)&count=1&language=zh&format=json")!),
-                  let arr = geo["results"] as? [[String: Any]], let f = arr.first,
-                  let la = (f["latitude"] as? NSNumber)?.doubleValue,
-                  let lo = (f["longitude"] as? NSNumber)?.doubleValue else { return nil }
-            lat = la; lon = lo; city = (f["name"] as? String) ?? override
+            // 手动城市：Open-Meteo 地理编码（中文）
+            guard let g = geocodeZh(override) else { return nil }
+            lat = g.lat; lon = g.lon; city = g.name
         } else {
             // 自动：按出口 IP 定位（不需要权限）
             guard let g = httpJSON(URL(string: "https://ipwho.is/")!),
