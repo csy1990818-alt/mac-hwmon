@@ -16,5 +16,7 @@ double sens_power_w(void);
 int    sens_mem_top_refresh(int limit);
 const char *sens_mem_top_name(int idx);
 double sens_mem_top_gb(int idx);
+int    sens_mem_top_pid(int idx);
+const char *sens_mem_top_path(int idx);
 
 #endif

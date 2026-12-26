@@ -276,9 +276,11 @@ double sens_power_w(void) {
 #define SENS_MEMTOP_MAX 12
 static char   g_mt_name[SENS_MEMTOP_MAX][48];
 static double g_mt_gb[SENS_MEMTOP_MAX];
+static pid_t  g_mt_pid[SENS_MEMTOP_MAX];
+static char   g_mt_path[SENS_MEMTOP_MAX][512];
 static int    g_mt_n = 0;
 
-typedef struct { double gb; char name[48]; } memtop_row;
+typedef struct { double gb; pid_t pid; char name[48]; char path[512]; } memtop_row;
 
 int sens_mem_top_refresh(int limit) {
     g_mt_n = 0;
@@ -309,8 +311,13 @@ int sens_mem_top_refresh(int limit) {
         if (proc_name(p, nm, sizeof nm) <= 0) snprintf(nm, sizeof nm, "pid %d", (int)p);
         /* 去掉控制字符，避免画的时候乱码 */
         for (char *q = nm; *q; q++) if ((unsigned char)*q < 0x20) *q = ' ';
+        char pbuf[PROC_PIDPATHINFO_MAXSIZE];
+        pbuf[0] = 0;
+        proc_pidpath(p, pbuf, sizeof pbuf);
         rows[nr].gb = gb;
+        rows[nr].pid = p;
         strlcpy(rows[nr].name, nm, sizeof rows[nr].name);
+        strlcpy(rows[nr].path, pbuf, sizeof rows[nr].path);
         nr++;
     }
     /* 选最大的 limit 个（nr 几百，limit ≤ 12，直接反复取最大即可） */
@@ -320,7 +327,9 @@ int sens_mem_top_refresh(int limit) {
         for (int i = 0; i < nr; i++) if (rows[i].gb >= 0 && (best < 0 || rows[i].gb > rows[best].gb)) best = i;
         if (best < 0) break;
         g_mt_gb[out] = rows[best].gb;
+        g_mt_pid[out] = rows[best].pid;
         strlcpy(g_mt_name[out], rows[best].name, sizeof g_mt_name[out]);
+        strlcpy(g_mt_path[out], rows[best].path, sizeof g_mt_path[out]);
         rows[best].gb = -1;
         out++;
     }
@@ -338,4 +347,14 @@ const char *sens_mem_top_name(int idx) {
 double sens_mem_top_gb(int idx) {
     if (idx < 0 || idx >= g_mt_n) return 0;
     return g_mt_gb[idx];
+}
+
+int sens_mem_top_pid(int idx) {
+    if (idx < 0 || idx >= g_mt_n) return -1;
+    return (int)g_mt_pid[idx];
+}
+
+const char *sens_mem_top_path(int idx) {
+    if (idx < 0 || idx >= g_mt_n) return NULL;
+    return g_mt_path[idx];
 }

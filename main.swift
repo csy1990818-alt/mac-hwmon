@@ -14,6 +14,8 @@ import Cocoa
 @_silgen_name("sens_mem_top_refresh") func sens_mem_top_refresh(_ limit: Int32) -> Int32
 @_silgen_name("sens_mem_top_name")    func sens_mem_top_name(_ i: Int32) -> UnsafePointer<CChar>?
 @_silgen_name("sens_mem_top_gb")      func sens_mem_top_gb(_ i: Int32) -> Double
+@_silgen_name("sens_mem_top_pid")     func sens_mem_top_pid(_ i: Int32) -> Int32
+@_silgen_name("sens_mem_top_path")    func sens_mem_top_path(_ i: Int32) -> UnsafePointer<CChar>?
 
 // 展开尺寸
 let W: CGFloat = 288
@@ -732,6 +734,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ve.needsDisplay = true
     }
 
+    /// 进程名的中文显示：能拿到系统本地化名就用（微信 / 访达）；
+    /// 否则按可执行路径找到所属 .app（Electron 主进程 → WorkBuddy），
+    /// Helper 再按角色拼成「主 app 渲染进程 / GPU 进程 / 辅助进程」。认不出就保留原名。
+    func zhProcessName(pid: Int32, raw: String, path: String) -> String {
+        if let app = NSRunningApplication(processIdentifier: pid),
+           let loc = app.localizedName, !loc.isEmpty {
+            return loc
+        }
+        guard let r = path.range(of: ".app/") else { return raw }
+        let appPath = String(path[..<r.lowerBound]) + ".app"
+        var appName = (appPath as NSString).lastPathComponent
+        if appName.hasSuffix(".app") { appName = String(appName.dropLast(4)) }
+        if path.hasPrefix(appPath + "/Contents/MacOS/") { return appName }
+        if raw.lowercased().contains("helper") {
+            if raw.contains("Renderer") { return "\(appName) 渲染进程" }
+            if raw.contains("GPU") { return "\(appName) GPU 进程" }
+            if raw.contains("Plugin") { return "\(appName) 插件进程" }
+            return "\(appName) 辅助进程"
+        }
+        return raw
+    }
+
     func tick() {
         q.async { [weak self] in
             guard let self = self else { return }
@@ -748,12 +772,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             s.powerW = sens_power_w()
 
             // 只有内存排行视图开着才枚举进程（枚举 700 个 pid 是有代价的）
-            var top: [(String, Double)] = []
+            var top: [(pid: Int32, raw: String, path: String, gb: Double)] = []
             if self.memTopOn {
                 let c = Int(sens_mem_top_refresh(8))
                 for i in 0..<max(0, c) {
                     let nm = sens_mem_top_name(Int32(i)).map { String(cString: $0) } ?? "?"
-                    top.append((nm, sens_mem_top_gb(Int32(i))))
+                    let pa = sens_mem_top_path(Int32(i)).map { String(cString: $0) } ?? ""
+                    top.append((sens_mem_top_pid(Int32(i)), nm, pa, sens_mem_top_gb(Int32(i))))
                 }
             }
 
@@ -766,7 +791,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 self.view.s = s
                 self.view.clock = c
-                if self.memTopOn { self.view.topProcs = top }
+                if self.memTopOn {
+                    self.view.topProcs = top.map {
+                        (self.zhProcessName(pid: $0.pid, raw: $0.raw, path: $0.path), $0.gb)
+                    }
+                }
                 self.view.histGpu.append(max(0, Double(s.gpuUtil) / 100.0))
                 if self.view.histGpu.count > 60 { self.view.histGpu.removeFirst() }
                 self.view.needsDisplay = true
