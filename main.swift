@@ -502,7 +502,7 @@ final class PanelView: NSView {
             rows.append((name: p.name, val: String(format: "%.1f%%", p.pct), frac: p.pct / mx))
         }
         drawRank(title: "CPU 占用", emptyText: "采样进程 CPU 中…（约 1 秒）",
-                 hint: "按 CPU 占用排序 · 条长相对榜首 · 每秒刷新", rows: rows)
+                 hint: "单核 100% 口径 · 条长相对榜首 · 每秒刷新", rows: rows)
     }
 
     // ---------- 交互 ----------    // ---------- 交互 ----------

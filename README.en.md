@@ -33,7 +33,7 @@ Double-click `硬件监控.app`. It appears in the top-right corner and has no D
 
   Saved to UserDefaults (`glass`) and restored on launch.
 - **Weather** — the title row shows `city condition temp°` (e.g. `香港 多云 10°`), fetched at launch and refreshed every 10 minutes. Located by egress IP (ipwho.is); override with `defaults write local.hwmon.mac weatherCity 深圳` and restart. Falls back to the last cached value (30 min) or stays hidden offline.
-- **CPU ranking** — click the **占用** (CPU load) block in the expanded panel to open a top-8 process ranking with names and CPU% (bars relative to the top entry), updated every second. Multi-threaded processes can exceed 100%.
+- **CPU ranking** — click the **占用** (CPU load) block in the expanded panel to open a top-8 process ranking with names and CPU% (bars relative to the top entry), updated every second. Percentages follow Activity Monitor's convention (100% = one core, multi-threaded processes can exceed 100%); the panel's main 占用 figure is the whole-machine total across all cores, so the denominators differ.
 - **Network** — bottom row shows `下载 x · 上传 y` (download / upload) from the `en*` physical NICs, computed as a 1-second delta of the 64-bit byte counters; before the first sample it shows `--`.
 - **Memory ranking** — in the expanded panel, click the **unified memory** block to switch to a per-process ranking (top 8 processes by physical memory footprint: name + GB, bars relative to the top entry). Click anywhere or **返回** to go back. Refreshes every second, no root.
 - **Drag** — drag from anywhere on the panel.
