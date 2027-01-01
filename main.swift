@@ -17,6 +17,12 @@ import Cocoa
 @_silgen_name("sens_mem_top_pid")     func sens_mem_top_pid(_ i: Int32) -> Int32
 @_silgen_name("sens_mem_top_path")    func sens_mem_top_path(_ i: Int32) -> UnsafePointer<CChar>?
 @_silgen_name("sens_net_rate")        func sens_net_rate(_ rx: UnsafeMutablePointer<Double>, _ tx: UnsafeMutablePointer<Double>) -> Int32
+@_silgen_name("sens_cpu_top_refresh") func sens_cpu_top_refresh(_ limit: Int32) -> Int32
+@_silgen_name("sens_cpu_top_reset")   func sens_cpu_top_reset()
+@_silgen_name("sens_cpu_top_name")    func sens_cpu_top_name(_ i: Int32) -> UnsafePointer<CChar>?
+@_silgen_name("sens_cpu_top_path")    func sens_cpu_top_path(_ i: Int32) -> UnsafePointer<CChar>?
+@_silgen_name("sens_cpu_top_pct")     func sens_cpu_top_pct(_ i: Int32) -> Double
+@_silgen_name("sens_cpu_top_pid")     func sens_cpu_top_pid(_ i: Int32) -> Int32
 
 // 展开尺寸
 let W: CGFloat = 288
@@ -83,7 +89,7 @@ struct Snap {
     var netUp: Double = -1
 }
 
-enum PanelMode { case main, memTop }
+enum PanelMode { case main, memTop, cpuTop }
 
 final class PanelView: NSView {
     var s = Snap()
@@ -92,6 +98,8 @@ final class PanelView: NSView {
     var mode: PanelMode = .main
     /// 内存排行数据（从大到小），由 AppDelegate 每秒刷进
     var topProcs: [(name: String, gb: Double)] = []
+    /// CPU 排行数据（%，每秒刷新）
+    var topCpus: [(name: String, pct: Double)] = []
     var boxW: CGFloat = W
     var boxH: CGFloat = H
     var histGpu: [Double] = []
@@ -100,6 +108,8 @@ final class PanelView: NSView {
     var onClose: (() -> Void)?
     var onOpenMemTop: (() -> Void)?
     var onCloseMemTop: (() -> Void)?
+    var onOpenCpuTop: (() -> Void)?
+    var onCloseCpuTop: (() -> Void)?
     var onDragBegin: (() -> Void)?
     var onDragEnd: (() -> Void)?
 
@@ -249,6 +259,7 @@ final class PanelView: NSView {
         bg.setFill(); body.fill()
 
         if mode == .memTop { drawMemTop() }
+        else if mode == .cpuTop { drawCpuTop() }
         else if expanded { drawFull() } else { drawMini() }
     }
 
@@ -334,7 +345,8 @@ final class PanelView: NSView {
 
         // ---- CPU 占用 ----
         txt("占用", PAD, 146, font(10.5, .medium), cap)
-        txtR("\(Int((s.cpuLoad * 100).rounded()))%", W - PAD, 145, mono(12, .semibold), sub)
+        txtR("详情 ›", W - PAD, 146, font(10, .medium), NSColor.labelColor.withAlphaComponent(0.72))
+        txtR("\(Int((s.cpuLoad * 100).rounded()))%", W - PAD - 36, 145, mono(12, .semibold), sub)
         bar(PAD, 164, W - PAD * 2, 4, CGFloat(s.cpuLoad), accent)
 
         // ---- 统一内存（整块可点：查看进程排行）----
@@ -417,12 +429,13 @@ final class PanelView: NSView {
         return s + "…"
     }
 
-    private func drawMemTop() {
+    private func drawRank(title: String, emptyText: String, hint: String,
+                          rows: [(name: String, val: String, frac: Double)]) {
         let lblC = NSColor.secondaryLabelColor
         let numC = NSColor.labelColor
         let accent = NSColor.controlAccentColor
 
-        txt("内存占用", PAD, 13, font(13, .semibold), numC, kern: 0.5)
+        txt(title, PAD, 13, font(13, .semibold), numC, kern: 0.5)
         txtR("返回", W - PAD - 24, 14, font(11, .medium), accent)
 
         // 关闭 ×
@@ -438,28 +451,26 @@ final class PanelView: NSView {
 
         sep(40)
 
-        let n = min(topProcs.count, 8)
+        let n = min(rows.count, 8)
         if n == 0 {
-            txt("读取进程内存…", PAD, 70, font(11, .regular), lblC)
+            txt(emptyText, PAD, 70, font(11, .regular), lblC)
         }
         let nameF = font(11, .regular)
         let valF = mono(11, .medium)
         let valC = NSColor.labelColor.withAlphaComponent(0.88)
         var y: CGFloat = 50
-        let maxGB = n > 0 ? max(0.001, topProcs[0].gb) : 1.0
         for i in 0..<n {
-            let p = topProcs[i]
-            let valStr = String(format: "%.1f GB", p.gb)
-            let vw = measure(valStr, valF)
-            txt(fitText(p.name, nameF, W - PAD * 2 - vw - 12), PAD, y, nameF, numC)
-            txtR(valStr, W - PAD, y, valF, valC)
-            // 条长相对榜首（第一名占满），差距一眼能看出来；绝对量看右边的 GB
-            bar(PAD, y + 16, W - PAD * 2, 3, CGFloat(p.gb / maxGB), accent)
+            let r = rows[i]
+            let vw = measure(r.val, valF)
+            txt(fitText(r.name, nameF, W - PAD * 2 - vw - 12), PAD, y, nameF, numC)
+            txtR(r.val, W - PAD, y, valF, valC)
+            // 条长相对榜首（第一名占满），差距一眼能看出来；绝对量看右边
+            bar(PAD, y + 16, W - PAD * 2, 3, CGFloat(max(0, min(1, r.frac))), accent)
             y += 27
         }
 
         if n > 0 {
-            txt("按物理内存占用排序 · 条长相对榜首 · 每秒刷新", PAD, 276, font(10, .regular), NSColor.tertiaryLabelColor)
+            txt(hint, PAD, 276, font(10, .regular), NSColor.tertiaryLabelColor)
         }
 
         // 页脚（与主面板一致）
@@ -470,7 +481,31 @@ final class PanelView: NSView {
         txtR(clock, W - PAD, H - 20, mono(10, .regular), NSColor.tertiaryLabelColor)
     }
 
-    // ---------- 交互 ----------
+    private func drawMemTop() {
+        let n = min(topProcs.count, 8)
+        let mx = n > 0 ? max(0.001, topProcs[0].gb) : 1.0
+        var rows: [(name: String, val: String, frac: Double)] = []
+        for i in 0..<n {
+            let p = topProcs[i]
+            rows.append((name: p.name, val: String(format: "%.1f GB", p.gb), frac: p.gb / mx))
+        }
+        drawRank(title: "内存占用", emptyText: "读取进程内存…",
+                 hint: "按物理内存占用排序 · 条长相对榜首 · 每秒刷新", rows: rows)
+    }
+
+    private func drawCpuTop() {
+        let n = min(topCpus.count, 8)
+        let mx = n > 0 ? max(0.001, topCpus[0].pct) : 1.0
+        var rows: [(name: String, val: String, frac: Double)] = []
+        for i in 0..<n {
+            let p = topCpus[i]
+            rows.append((name: p.name, val: String(format: "%.1f%%", p.pct), frac: p.pct / mx))
+        }
+        drawRank(title: "CPU 占用", emptyText: "采样进程 CPU 中…（约 1 秒）",
+                 hint: "按 CPU 占用排序 · 条长相对榜首 · 每秒刷新", rows: rows)
+    }
+
+    // ---------- 交互 ----------    // ---------- 交互 ----------
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         moved = false
@@ -524,11 +559,16 @@ final class PanelView: NSView {
             onCloseMemTop?()
             return
         }
+        if mode == .cpuTop {
+            onCloseCpuTop?()
+            return
+        }
 
         if expanded {
-            // 展开态：⌃ 收起；点「统一内存」整块 → 看进程排行
+            // 展开态：⌃ 收起；点「占用」区 → CPU 排行；点「统一内存」块 → 内存排行
             if p.y < 34 && p.x > boxW - PAD - 40 { onToggle?() }
-            else if p.y > 168 && p.y < 240 { onOpenMemTop?() }
+            else if p.y > 138 && p.y < 172 { onOpenCpuTop?() }
+            else if p.y > 174 && p.y < 240 { onOpenMemTop?() }
         } else {
             // 收起态：点任意位置展开
             onToggle?()
@@ -635,6 +675,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var rec: Recorder?
     var expanded = true
     var memTopOn = false   // 内存排行视图是否显示中（决定 tick 要不要枚举进程）
+    var cpuTopOn = false   // CPU 排行视图是否显示中
+    var cpuTopReset = true
     let q = DispatchQueue(label: "sensor", qos: .utility)
     var weatherTimer: Timer?
     let wq = DispatchQueue(label: "weather", qos: .utility)
@@ -708,6 +750,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onClose = { NSApp.terminate(nil) }
         view.onOpenMemTop = { [weak self] in self?.enterMemTop() }
         view.onCloseMemTop = { [weak self] in self?.leaveMemTop() }
+        view.onOpenCpuTop = { [weak self] in self?.enterCpuTop() }
+        view.onCloseCpuTop = { [weak self] in self?.leaveCpuTop() }
         view.menu = glassMenu
         // 拖动开始：关阴影 + 停掉背景重采样，两者都是移动窗口时的开销大户
         view.onDragBegin = { [weak self] in
@@ -930,6 +974,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if sens_net_rate(&nrx, &ntx) != 0 { s.netDown = nrx; s.netUp = ntx }
 
             // 只有内存排行视图开着才枚举进程（枚举 700 个 pid 是有代价的）
+            var ctop: [(pid: Int32, raw: String, path: String, pct: Double)] = []
+            if self.cpuTopOn {
+                if self.cpuTopReset { sens_cpu_top_reset(); self.cpuTopReset = false }
+                let n = Int(sens_cpu_top_refresh(8))
+                for i in 0..<max(0, n) {
+                    let nm = sens_cpu_top_name(Int32(i)).map { String(cString: $0) } ?? "?"
+                    let pa = sens_cpu_top_path(Int32(i)).map { String(cString: $0) } ?? ""
+                    ctop.append((sens_cpu_top_pid(Int32(i)), nm, pa, sens_cpu_top_pct(Int32(i))))
+                }
+            }
             var top: [(pid: Int32, raw: String, path: String, gb: Double)] = []
             if self.memTopOn {
                 let c = Int(sens_mem_top_refresh(8))
@@ -954,6 +1008,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         (self.zhProcessName(pid: $0.pid, raw: $0.raw, path: $0.path), $0.gb)
                     }
                 }
+                if self.cpuTopOn {
+                    self.view.topCpus = ctop.map {
+                        (self.zhProcessName(pid: $0.pid, raw: $0.raw, path: $0.path), $0.pct)
+                    }
+                }
                 self.view.histGpu.append(max(0, Double(s.gpuUtil) / 100.0))
                 if self.view.histGpu.count > 60 { self.view.histGpu.removeFirst() }
                 self.view.needsDisplay = true
@@ -971,6 +1030,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func leaveMemTop() {
         memTopOn = false
+        view.mode = .main
+        view.needsDisplay = true
+    }
+
+    func enterCpuTop() {
+        cpuTopOn = true
+        cpuTopReset = true
+        view.mode = .cpuTop
+        tick()                       // 立刻建基线；约 1 秒后出行
+        view.needsDisplay = true
+    }
+
+    func leaveCpuTop() {
+        cpuTopOn = false
         view.mode = .main
         view.needsDisplay = true
     }

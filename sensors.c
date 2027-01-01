@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <sys/sysctl.h>
 #include <IOKit/IOKitLib.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -414,3 +415,130 @@ int sens_net_rate(double *rx_bps, double *tx_bps) {
     g_net_rx = r; g_net_tx = t; g_net_ts = now;
     return 1;
 }
+
+/* ---------------- 进程级 CPU 排行 ---------------- */
+/* 每秒对每个进程取 proc_pid_rusage 的 ri_user_time + ri_system_time，
+   相邻两次做差 / 实际经过的秒数 → 百分比（多线程可 >100%，同活动监视器）。
+   注意：这两个字段的单位是 mach 绝对时间 tick（本机 24MHz），不是纳秒 →
+   必须乘 timebase（numer/denom）换算成 ns，否则会小 40 多倍。*/
+#define CPUTOP_MAX 12
+static char   g_ct_name[CPUTOP_MAX][48];
+static double g_ct_pct[CPUTOP_MAX];
+static pid_t  g_ct_pid[CPUTOP_MAX];
+static char   g_ct_path[CPUTOP_MAX][512];
+static int    g_ct_n = 0;
+
+static pid_t    *g_cp_pid = NULL;
+static uint64_t *g_cp_cpu = NULL;
+static uint64_t *g_cp_start = NULL;
+static int       g_cp_n = 0;
+static struct timespec g_ct_ts = {0, 0};
+static int g_ct_have = 0;
+
+void sens_cpu_top_reset(void) { g_ct_have = 0; g_cp_n = 0; g_ct_n = 0; }
+
+typedef struct { double pct; pid_t pid; char name[48]; char path[512]; } cputop_row;
+
+int sens_cpu_top_refresh(int limit) {
+    g_ct_n = 0;
+    if (limit < 1) limit = 1;
+    if (limit > CPUTOP_MAX) limit = CPUTOP_MAX;
+
+    int bytes = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+    if (bytes <= 0) return 0;
+    int cap = bytes / (int)sizeof(pid_t) + 32;
+    pid_t *pids = (pid_t *)malloc(sizeof(pid_t) * (size_t)cap);
+    if (!pids) return 0;
+    int got = proc_listpids(PROC_ALL_PIDS, 0, pids, (uint32_t)(cap * sizeof(pid_t)));
+    int np = got / (int)sizeof(pid_t);
+    if (np <= 0) { free(pids); return 0; }
+
+    pid_t    *cur_pid   = (pid_t *)malloc(sizeof(pid_t) * (size_t)np);
+    uint64_t *cur_cpu   = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)np);
+    uint64_t *cur_start = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)np);
+    if (!cur_pid || !cur_cpu || !cur_start) {
+        free(cur_pid); free(cur_cpu); free(cur_start); free(pids); return 0;
+    }
+    int m = 0;
+    for (int i = 0; i < np; i++) {
+        pid_t p = pids[i];
+        if (p <= 0) continue;
+        struct rusage_info_v4 ri;
+        memset(&ri, 0, sizeof ri);
+        if (proc_pid_rusage(p, RUSAGE_INFO_V4, (rusage_info_t *)&ri) != 0) continue;
+        cur_pid[m] = p;
+        cur_cpu[m] = ri.ri_user_time + ri.ri_system_time;
+        cur_start[m] = ri.ri_proc_start_abstime;
+        m++;
+    }
+    free(pids);
+
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    double dt = g_ct_have
+        ? (double)(now.tv_sec - g_ct_ts.tv_sec) + (double)(now.tv_nsec - g_ct_ts.tv_nsec) / 1e9
+        : 0.0;
+
+    int out = 0;
+    if (g_ct_have && dt >= 0.2) {
+        cputop_row *rows = (cputop_row *)malloc(sizeof(cputop_row) * (size_t)(m > 0 ? m : 1));
+        int nr = 0;
+        if (rows) {
+            for (int i = 0; i < m; i++) {
+                uint64_t prev = 0;
+                int found = 0;
+                for (int j = 0; j < g_cp_n; j++) {
+                    if (g_cp_pid[j] == cur_pid[i] && g_cp_start[j] == cur_start[i]) {
+                        prev = g_cp_cpu[j]; found = 1; break;
+                    }
+                }
+                if (!found || cur_cpu[i] < prev) continue;
+                static double tb_ns = 0.0;
+                if (tb_ns <= 0.0) {
+                    mach_timebase_info_data_t tb;
+                    if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.denom > 0)
+                        tb_ns = (double)tb.numer / (double)tb.denom;
+                    else
+                        tb_ns = 1.0;
+                }
+                double pct = (double)(cur_cpu[i] - prev) * tb_ns / 1e9 / dt * 100.0;
+                if (pct < 0.05) continue;
+                char nm[48] = {0};
+                if (proc_name(cur_pid[i], nm, sizeof nm) <= 0)
+                    snprintf(nm, sizeof nm, "pid %d", (int)cur_pid[i]);
+                for (char *q = nm; *q; q++) if ((unsigned char)*q < 0x20) *q = ' ';
+                char pbuf[PROC_PIDPATHINFO_MAXSIZE];
+                pbuf[0] = 0;
+                proc_pidpath(cur_pid[i], pbuf, sizeof pbuf);
+                rows[nr].pct = pct; rows[nr].pid = cur_pid[i];
+                strlcpy(rows[nr].name, nm, sizeof rows[nr].name);
+                strlcpy(rows[nr].path, pbuf, sizeof rows[nr].path);
+                nr++;
+            }
+            for (int k = 0; k < limit && k < nr; k++) {
+                int best = -1;
+                for (int i = 0; i < nr; i++)
+                    if (rows[i].pct >= 0 && (best < 0 || rows[i].pct > rows[best].pct)) best = i;
+                if (best < 0) break;
+                g_ct_pct[out] = rows[best].pct;
+                g_ct_pid[out] = rows[best].pid;
+                strlcpy(g_ct_name[out], rows[best].name, sizeof g_ct_name[out]);
+                strlcpy(g_ct_path[out], rows[best].path, sizeof g_ct_path[out]);
+                rows[best].pct = -1;
+                out++;
+            }
+            free(rows);
+        }
+    }
+
+    free(g_cp_pid); free(g_cp_cpu); free(g_cp_start);
+    g_cp_pid = cur_pid; g_cp_cpu = cur_cpu; g_cp_start = cur_start; g_cp_n = m;
+    g_ct_ts = now; g_ct_have = 1;
+    g_ct_n = out;
+    return g_ct_n;
+}
+
+const char *sens_cpu_top_name(int idx) { if (idx < 0 || idx >= g_ct_n) return NULL; return g_ct_name[idx]; }
+double sens_cpu_top_pct(int idx)      { if (idx < 0 || idx >= g_ct_n) return 0; return g_ct_pct[idx]; }
+int sens_cpu_top_pid(int idx)         { if (idx < 0 || idx >= g_ct_n) return -1; return (int)g_ct_pid[idx]; }
+const char *sens_cpu_top_path(int idx){ if (idx < 0 || idx >= g_ct_n) return NULL; return g_ct_path[idx]; }

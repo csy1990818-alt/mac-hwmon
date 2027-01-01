@@ -24,4 +24,12 @@ const char *sens_mem_top_path(int idx);
 /* 网络速率（物理网卡 en*，字节/秒）：首次调用只建基线返回 0 */
 int    sens_net_rate(double *rx_bps, double *tx_bps);
 
+/* 进程级 CPU 排行（每秒差分，%）：refresh 后按 idx 读 */
+int    sens_cpu_top_refresh(int limit);
+void   sens_cpu_top_reset(void);
+const char *sens_cpu_top_name(int idx);
+double sens_cpu_top_pct(int idx);
+int    sens_cpu_top_pid(int idx);
+const char *sens_cpu_top_path(int idx);
+
 #endif
